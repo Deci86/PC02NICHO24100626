@@ -13,26 +13,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.example.pc02nicho24100626.data.api.CurrencyApiManager
+import com.example.pc02nicho24100626.data.remote.FirebaseAuthManager
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomePage(navController: NavController) {
-    // Estados para controlar los inputs y la lógica básica
     var monto by remember { mutableStateOf("100") }
     var deDivisa by remember { mutableStateOf("USD") }
     var aDivisa by remember { mutableStateOf("EUR") }
-    var resultado by remember { mutableStateOf("100 USD equivalen a 92,50 EUR") }
+    var resultado by remember { mutableStateOf("Introduce un monto y presiona Convertir") }
 
-    // Estados para los menús desplegables
+    // Estado para controlar la animación de carga de la API
+    var isLoading by remember { mutableStateOf(false) }
+
     var deExpanded by remember { mutableStateOf(false) }
     var aExpanded by remember { mutableStateOf(false) }
 
-    val divisas = listOf("USD", "EUR", "PEN", "GBP","JPY")
+    val divisas = listOf("USD", "EUR", "PEN", "GBP", "JPY")
+
+    // Scope nativo de Compose para ejecutar la suspensión del API Manager
+    val coroutineScope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -43,7 +48,7 @@ fun HomePage(navController: NavController) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF212121)) // Color oscuro de la barra
+                .background(Color(0xFF212121))
                 .padding(vertical = 16.dp, horizontal = 20.dp)
         ) {
             Text(
@@ -68,7 +73,8 @@ fun HomePage(navController: NavController) {
                 label = { Text("Monto") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(8.dp),
+                enabled = !isLoading
             )
 
             // Etiqueta: De
@@ -85,16 +91,15 @@ fun HomePage(navController: NavController) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { deExpanded = true },
+                        .clickable(enabled = !isLoading) { deExpanded = true },
                     shape = RoundedCornerShape(8.dp),
-                    enabled = false, // Deshabilitamos escritura directa para usar el click
+                    enabled = false,
                     colors = OutlinedTextFieldDefaults.colors(
                         disabledTextColor = Color.Black,
                         disabledBorderColor = Color.LightGray
                     )
                 )
-                // Truco para detectar click en todo el campo
-                Box(modifier = Modifier.matchParentSize().clickable { deExpanded = true })
+                Box(modifier = Modifier.matchParentSize().clickable(enabled = !isLoading) { deExpanded = true })
 
                 DropdownMenu(expanded = deExpanded, onDismissRequest = { deExpanded = false }) {
                     divisas.forEach { divisa ->
@@ -114,15 +119,18 @@ fun HomePage(navController: NavController) {
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                IconButton(onClick = {
-                    val temp = deDivisa
-                    deDivisa = aDivisa
-                    aDivisa = temp
-                }) {
+                IconButton(
+                    onClick = {
+                        val temp = deDivisa
+                        deDivisa = aDivisa
+                        aDivisa = temp
+                    },
+                    enabled = !isLoading
+                ) {
                     Icon(
-                        imageVector = Icons.Default.Refresh, // Icono similar a las flechas de refresco/cambio
+                        imageVector = Icons.Default.Refresh,
                         contentDescription = "Intercambiar",
-                        tint = Color.Black,
+                        tint = if (isLoading) Color.Gray else Color.Black,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -142,7 +150,7 @@ fun HomePage(navController: NavController) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { aExpanded = true },
+                        .clickable(enabled = !isLoading) { aExpanded = true },
                     shape = RoundedCornerShape(8.dp),
                     enabled = false,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -150,7 +158,7 @@ fun HomePage(navController: NavController) {
                         disabledBorderColor = Color.LightGray
                     )
                 )
-                Box(modifier = Modifier.matchParentSize().clickable { aExpanded = true })
+                Box(modifier = Modifier.matchParentSize().clickable(enabled = !isLoading) { aExpanded = true })
 
                 DropdownMenu(expanded = aExpanded, onDismissRequest = { aExpanded = false }) {
                     divisas.forEach { divisa ->
@@ -167,22 +175,54 @@ fun HomePage(navController: NavController) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Botón: Convertir
+            // Botón: Convertir consumiendo la API de Frankfurter
+            // Dentro de tu HomePage.kt -> En el botón de "Convertir"
             Button(
                 onClick = {
-                    // Aquí iría tu lógica real de conversión. Por ahora emula la UI:
-                    val montoNum = monto.toDoubleOrNull() ?: 0.0
-                    val factor = if (deDivisa == "USD" && aDivisa == "EUR") 0.925 else 1.0
-                    val calculado = montoNum * factor
-                    resultado = String.format("$monto $deDivisa equivalen a %.2f $aDivisa", calculado)
+                    val montoNum = monto.toDoubleOrNull()
+                    if (montoNum != null) {
+                        isLoading = true
+                        coroutineScope.launch {
+                            // 1. Buscamos el tipo de cambio en la API
+                            val resultApi = CurrencyApiManager.getExchangeRate(deDivisa, aDivisa)
+
+                            resultApi.onSuccess { rate ->
+                                val calculado = montoNum * rate
+                                resultado = String.format("$monto $deDivisa equivalen a %.2f $aDivisa", calculado)
+
+                                // 2. Guardamos los datos de forma segura en Firebase Firestore
+                                val resultFirebase = FirebaseAuthManager.saveConversion(
+                                    monto = montoNum,
+                                    monedaOrigen = deDivisa,
+                                    monedaDestino = aDivisa,
+                                    resultado = calculado
+                                )
+
+                                resultFirebase.onFailure { exception ->
+                                    println("Error al guardar historial: ${exception.localizedMessage}")
+                                }
+
+                            }.onFailure { exception ->
+                                resultado = "Error de conexión: ${exception.localizedMessage}"
+                            }
+                            isLoading = false
+                        }
+                    } else {
+                        resultado = "Por favor, ingresa un monto numérico válido."
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
+                enabled = !isLoading,
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B6CB0)) // Azul del botón
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B6CB0))
             ) {
-                Text(text = "Convertir", fontSize = 18.sp, color = Color.White)
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                } else {
+                    Text(text = "Convertir", fontSize = 18.sp, color = Color.White)
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
