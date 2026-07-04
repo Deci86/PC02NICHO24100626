@@ -34,7 +34,7 @@ fun HomePage(navController: NavController) {
     var deExpanded by remember { mutableStateOf(false) }
     var aExpanded by remember { mutableStateOf(false) }
 
-    val divisas = listOf("USD", "EUR", "PEN", "GBP", "JPY")
+    val divisas = listOf("USD", "EUR", "AUD", "JPY", "RON")
 
     // Scope nativo de Compose para ejecutar la suspensión del API Manager
     val coroutineScope = rememberCoroutineScope()
